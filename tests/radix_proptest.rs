@@ -9,8 +9,6 @@
 //!   4. Over-capacity inserts trigger LRU eviction without panic.
 //!   5. Concurrent inserts from 4 threads do not panic or corrupt the tree.
 
-use std::collections::HashMap;
-
 use proptest::prelude::*;
 use rust_inference_router::radix::RadixTree;
 
