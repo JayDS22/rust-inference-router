@@ -20,7 +20,10 @@ pub struct HealthMonitor {
 
 impl HealthMonitor {
     pub fn new(router: Arc<Router>, interval_secs: u64) -> Self {
-        Self { router, interval_secs: interval_secs.max(1) }
+        Self {
+            router,
+            interval_secs: interval_secs.max(1),
+        }
     }
 
     pub fn spawn(self) {
@@ -53,7 +56,9 @@ impl HealthMonitor {
 
 async fn probe(addr: &str) -> bool {
     let endpoint = match Channel::from_shared(addr.to_string()) {
-        Ok(e) => e.connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(2)),
+        Ok(e) => e
+            .connect_timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(2)),
         Err(_) => return false,
     };
     let channel = match endpoint.connect().await {

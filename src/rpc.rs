@@ -7,6 +7,7 @@ use tracing::debug;
 
 use crate::router::Router;
 
+#[allow(clippy::result_large_err)]
 pub mod router_proto {
     tonic::include_proto!("router");
 }
@@ -40,7 +41,10 @@ impl RouterService for RouterRpc {
         }))
     }
 
-    async fn health_check(&self, _req: Request<HealthRequest>) -> Result<Response<HealthResponse>, Status> {
+    async fn health_check(
+        &self,
+        _req: Request<HealthRequest>,
+    ) -> Result<Response<HealthResponse>, Status> {
         Ok(Response::new(HealthResponse { ok: true }))
     }
 }

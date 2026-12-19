@@ -32,7 +32,9 @@ struct Cli {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .init();
 
     let cli = Cli::parse();
@@ -40,7 +42,9 @@ async fn main() -> Result<()> {
 
     if let Some(path) = &cli.workers {
         let bytes = tokio::fs::read(path).await.context("read workers file")?;
-        router.load_registry_json(&bytes).context("parse workers file")?;
+        router
+            .load_registry_json(&bytes)
+            .context("parse workers file")?;
         info!(count = router.worker_count(), "loaded worker registry");
     }
 
@@ -49,6 +53,10 @@ async fn main() -> Result<()> {
 
     let svc = RouterServiceServer::new(RouterRpc::new(Arc::clone(&router)));
     info!(bind = %cli.bind, "router listening");
-    Server::builder().add_service(svc).serve(cli.bind).await.context("grpc serve")?;
+    Server::builder()
+        .add_service(svc)
+        .serve(cli.bind)
+        .await
+        .context("grpc serve")?;
     Ok(())
 }

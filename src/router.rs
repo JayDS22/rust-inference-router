@@ -109,7 +109,11 @@ impl Router {
                 w.consecutive_failures += 1;
                 if w.consecutive_failures >= FAILURE_THRESHOLD {
                     if w.health == WorkerHealth::Healthy {
-                        warn!(worker_id, failures = w.consecutive_failures, "worker UNHEALTHY");
+                        warn!(
+                            worker_id,
+                            failures = w.consecutive_failures,
+                            "worker UNHEALTHY"
+                        );
                     }
                     w.health = WorkerHealth::Unhealthy;
                 }
@@ -144,7 +148,11 @@ impl Router {
             if self.is_healthy(&wid) {
                 self.bump_pending(&wid);
                 let addr = self.addr_of(&wid).unwrap_or_default();
-                return Ok(RouteDecision { worker_id: wid, worker_addr: addr, prefix_cache_hit: true });
+                return Ok(RouteDecision {
+                    worker_id: wid,
+                    worker_addr: addr,
+                    prefix_cache_hit: true,
+                });
             }
             debug!(worker_id = %wid, "prefix match worker unhealthy, falling back");
         }
@@ -154,7 +162,11 @@ impl Router {
             self.bump_pending(&wid);
             self.radix.insert(prompt_tokens, wid.clone());
             let addr = self.addr_of(&wid).unwrap_or_default();
-            return Ok(RouteDecision { worker_id: wid, worker_addr: addr, prefix_cache_hit: false });
+            return Ok(RouteDecision {
+                worker_id: wid,
+                worker_addr: addr,
+                prefix_cache_hit: false,
+            });
         }
 
         // Stage 3: least pending load across any healthy worker.
@@ -162,7 +174,11 @@ impl Router {
             self.bump_pending(&wid);
             self.radix.insert(prompt_tokens, wid.clone());
             let addr = self.addr_of(&wid).unwrap_or_default();
-            return Ok(RouteDecision { worker_id: wid, worker_addr: addr, prefix_cache_hit: false });
+            return Ok(RouteDecision {
+                worker_id: wid,
+                worker_addr: addr,
+                prefix_cache_hit: false,
+            });
         }
 
         Err(anyhow!("no healthy workers available"))
@@ -210,7 +226,11 @@ impl Router {
         }
         let h = Self::hash_tokens(tokens);
         ring.range(h..).chain(ring.range(..h)).find_map(|(_, wid)| {
-            if self.is_healthy(wid) { Some(wid.clone()) } else { None }
+            if self.is_healthy(wid) {
+                Some(wid.clone())
+            } else {
+                None
+            }
         })
     }
 

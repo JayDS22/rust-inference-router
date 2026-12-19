@@ -271,3 +271,67 @@ It doesn't. Dynamo is a much larger system and solves more problems. This projec
 
 **Where are the real numbers in the scorecard?**
 Filled on the v0.1 tag after the week-3 benchmark run. The scorecard structure is published now so the methodology is reviewable before the numbers land.
+
+---
+
+## Measured results (Phase 1)
+
+Phase 1 ships a measured benchmark harness: a `loadgen` binary that runs identical request streams through four routing policies on independent state and reports cache-hit rate, miss decomposition, routing-decision latency (P50/P95/P99), and per-worker distribution.
+
+**Hardware disclosure:** TBD. Fill in when numbers are collected. Example line: `Apple M2 Pro, 10 cores, 32 GB RAM, macOS 14.5, Rust 1.82, release build, LTO thin, codegen-units=1`.
+
+**Reproduction:**
+
+```bash
+make bench-quick    # 10K requests, zipf:1.1, writes results/ artifact
+make bench-full     # 100K x 3 workloads x 32 concurrency
+```
+
+Raw markdown and JSON outputs land in `results/` with a Unix-timestamp suffix.
+
+**Headline table (zipf:1.1, 100K requests, 8 workers, concurrency 32) — TBD:**
+
+| policy          | hit-rate | miss: first-seen | miss: fallback | P50 μs | P95 μs | P99 μs |
+|-----------------|----------|------------------|----------------|--------|--------|--------|
+| round_robin     |      TBD |              TBD |            TBD |    TBD |    TBD |    TBD |
+| least_loaded    |      TBD |              TBD |            TBD |    TBD |    TBD |    TBD |
+| consistent_hash |      TBD |              TBD |            TBD |    TBD |    TBD |    TBD |
+| prefix_aware    |      TBD |              TBD |            TBD |    TBD |    TBD |    TBD |
+
+**What these numbers mean:**
+- **Hit rate** is the fraction of requests whose chosen worker had already seen the exact prompt prefix. Higher is better; it is the proxy for KV cache reuse on the inference worker.
+- **Miss: first-seen** counts prefixes the policy had never routed before. These are unavoidable warm-up misses.
+- **Miss: fallback** counts prefixes the policy had seen before but routed to a different worker this time. These are policy churn: thrash that defeats prefix caching.
+- **Routing-decision latency** is wall-clock time inside the policy's `route()` call. It is CPU-only. End-to-end TTFT effect requires GPU workers behind the router and is deferred to Phase 2.
+
+---
+
+## Why not SGLang RadixAttention alone?
+
+SGLang's RadixAttention is single-process: it indexes KV blocks inside one inference worker and reuses them for subsequent requests served by that worker. Great, orthogonal win.
+
+This router operates one layer above: it decides which worker in a fleet of vLLM, TGI, SGLang, or llama.cpp servers a new request should go to. Without cross-worker routing, a system-prompt-sharing fleet still scatters identical prefixes across workers and loses most of the single-worker prefix caching benefit.
+
+RadixAttention and this router are complementary, not substitutes. The first is in-worker reuse; the second is fleet-level locality.
+
+---
+
+## Scope and limits of this port
+
+**In this port (v0.1):**
+- Prefix routing via radix tree over token sequences.
+- Consistent-hash ring fallback for cold prefixes (64 vnodes per worker).
+- Least-pending-load tiebreaker.
+- Health tracking with a 3-strike threshold.
+- gRPC `Route`, `RegisterWorker`, `MarkHealth` surface.
+- Measured four-policy benchmark harness (this phase).
+
+**Deferred to Phase 2 and beyond:**
+- Per-worker KV block tracking (not just prefix presence).
+- Disaggregated prefill / decode orchestration.
+- NIXL transfer of KV blocks across workers.
+- SLA planner and autoscaling.
+- End-to-end TTFT measurement against real vLLM workers (routing-decision latency is reported today; downstream prefill delta requires GPU hardware and vLLM wiring).
+- Prometheus `/metrics` endpoint.
+
+v0.1 benchmarks are routing-decision metrics only: CPU-side cost of picking a worker. They are honest about that and intentionally do not claim prefill speedups the hardware is not present to measure.
