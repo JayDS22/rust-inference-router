@@ -289,44 +289,50 @@ make bench-full     # 100K x 3 workloads x 32 concurrency
 
 Raw markdown and JSON outputs land in `results/` with a Unix-timestamp suffix.
 
+Two hit models are tracked side by side on every request, enabled since the radix-prefix hit model (post-v0.1):
+
+- **Exact hit**: the chosen worker has previously seen this EXACT token sequence. Strict; useful for repeat-heavy workloads (zipf, chat). Reports 0% on RAG because each RAG request appends a unique query token.
+- **Radix hit**: the chosen worker has previously seen ANY sequence that shares an initial segment with this one (per-worker radix tree). Captures chunk-level cache reuse the exact model misses, so RAG now has a meaningful metric.
+
 **zipf:1.1 (100K requests, 10K pool, 8 workers, concurrency 32):**
 
-| policy          | hit-rate | miss: first-seen | miss: fallback | P50 μs | P95 μs | P99 μs |
-|-----------------|----------|------------------|----------------|--------|--------|--------|
-| round_robin     |   80.05% |             7391 |          12562 |    3.0 |  233.1 |  523.8 |
-| least_loaded    |   80.02% |             7391 |          12588 |    5.9 |  350.3 |  719.3 |
-| consistent_hash |   92.61% |             7391 |              0 |    4.0 |  302.8 |  694.6 |
-| prefix_aware    |   92.61% |             7391 |              0 |    4.7 |  308.2 |  652.9 |
+| policy          | exact hit | radix hit | miss: first-seen | miss: fallback | P50 μs | P95 μs | P99 μs |
+|-----------------|-----------|-----------|------------------|----------------|--------|--------|--------|
+| round_robin     |    80.05% |    80.05% |             7391 |          12557 |    6.2 |  375.4 |  733.7 |
+| least_loaded    |    80.08% |    80.08% |             7391 |          12526 |    6.7 |  452.7 |  869.5 |
+| consistent_hash |    92.61% |    92.61% |             7391 |              0 |    6.5 |  408.4 |  779.4 |
+| prefix_aware    |    92.61% |    92.61% |             7391 |              0 |    5.6 |  452.2 |  976.4 |
 
-Prefix-aware beats round-robin by 12.6 percentage points on a representative Zipf-skewed workload. The fallback-miss column is where the policies really separate: round-robin and least-loaded routinely re-route a known prefix to a different worker (12.5K fallback misses), discarding reusable KV state. Consistent-hash and prefix-aware produce zero fallback misses because the chosen worker is stable for a given prefix.
+Prefix-aware beats round-robin by 12.6 percentage points on a representative Zipf-skewed workload. The fallback-miss column is where the policies really separate: round-robin and least-loaded routinely re-route a known prefix to a different worker (12.5K fallback misses), discarding reusable KV state. Consistent-hash and prefix-aware produce zero fallback misses because the chosen worker is stable for a given prefix. Exact and radix columns agree here because repeated prefixes dominate Zipf.
 
 **chat (100K requests, 32-token shared system prompt, 10K tail pool, 8 workers):**
 
-| policy          | hit-rate | miss: first-seen | miss: fallback | P50 μs | P95 μs | P99 μs |
-|-----------------|----------|------------------|----------------|--------|--------|--------|
-| round_robin     |   94.71% |             2247 |           3045 |    2.2 |  188.4 |  590.3 |
-| least_loaded    |   94.70% |             2247 |           3050 |    5.2 |  328.6 |  794.6 |
-| consistent_hash |   97.75% |             2247 |              0 |    4.6 |  286.1 |  679.3 |
-| prefix_aware    |   97.75% |             2247 |              0 |    3.5 |  278.2 |  824.4 |
+| policy          | exact hit | radix hit | miss: first-seen | miss: fallback | P50 μs | P95 μs | P99 μs |
+|-----------------|-----------|-----------|------------------|----------------|--------|--------|--------|
+| round_robin     |    94.70% |    94.71% |             2247 |           3048 |    6.0 |  385.2 |  760.7 |
+| least_loaded    |    94.72% |    94.73% |             2247 |           3030 |    7.4 |  564.0 | 1075.2 |
+| consistent_hash |    97.75% |    97.76% |             2247 |              0 |    6.5 |  510.3 |  999.5 |
+| prefix_aware    |    97.75% |    97.75% |             2247 |              0 |    6.9 |  448.5 |  894.6 |
 
-With a shared system prompt, prefix-aware collapses all 100K requests onto one worker (w3 in this run), which is the correct behavior: that worker keeps the shared prefix hot in KV cache. Baseline policies scatter the shared prefix across the fleet.
+With a shared system prompt, prefix-aware collapses all 100K requests onto one worker (w3 in this run), which is the correct behavior: that worker keeps the shared prefix hot in KV cache. Baseline policies scatter the shared prefix across the fleet. The two hit models again agree because the shared prefix means every request that matches on prefix also matches on exact.
 
 **rag (100K requests, 10-chunk pool, 3 chunks per request + unique query):**
 
-| policy          | hit-rate | miss: first-seen | miss: fallback | P50 μs | P95 μs | P99 μs |
-|-----------------|----------|------------------|----------------|--------|--------|--------|
-| round_robin     |    0.00% |           100000 |              0 |   10.5 |  456.8 |  798.5 |
-| least_loaded    |    0.00% |           100000 |              0 |   10.0 |  425.1 |  735.5 |
-| consistent_hash |    0.00% |           100000 |              0 |    8.0 |  534.7 | 1274.3 |
-| prefix_aware    |    0.00% |           100000 |              0 |   10.4 |  510.1 | 1204.8 |
+| policy          | exact hit | radix hit | miss: first-seen | miss: fallback | P50 μs | P95 μs | P99 μs |
+|-----------------|-----------|-----------|------------------|----------------|--------|--------|--------|
+| round_robin     |     0.00% |     6.45% |           100000 |              0 |    6.5 |  829.8 | 1547.0 |
+| least_loaded    |     0.00% |     6.45% |           100000 |              0 |    3.7 |  907.2 | 1863.6 |
+| consistent_hash |     0.00% |     6.48% |           100000 |              0 |    4.6 | 1166.2 | 2473.4 |
+| prefix_aware    |     0.00% |     0.81% |           100000 |              0 |    3.6 |  846.7 | 1850.8 |
 
-RAG reports zero hits under this harness by construction: each request appends a unique query token, so the harness's exact-full-sequence hit model never fires. The real cache-reuse story for RAG lives at the chunk-prefix level inside the radix tree; the current harness does not credit it. Capturing that properly means adding a radix-prefix-match hit model in Phase 2.
+Exact-model still reports 0% because every RAG request is globally unique. The radix model reveals two things pre-v0.1 could not: (a) baseline and consistent-hash policies land ~6.4% of requests on a worker that has previously seen some chunk-prefix overlap, and (b) prefix-aware's radix hit rate is actually LOWER (0.81%) because its first-token routing over-concentrates traffic on workers for some chunks and starves others. Prefix-aware is the right policy for zipf and chat but mis-designed for heterogeneous chunk workloads; a multi-chunk-aware routing strategy is Phase 2+ work.
 
 **What these numbers mean:**
-- **Hit rate** is the fraction of requests whose chosen worker had already seen the exact prompt prefix. Higher is better; it is the proxy for KV cache reuse on the inference worker.
-- **Miss: first-seen** counts prefixes the policy had never routed before. These are unavoidable warm-up misses.
-- **Miss: fallback** counts prefixes the policy had seen before but routed to a different worker this time. These are policy churn: thrash that defeats prefix caching.
-- **Routing-decision latency** is wall-clock time inside the policy's `route()` call. It is CPU-only. End-to-end TTFT effect requires GPU workers behind the router and is deferred to Phase 2.
+- **Exact hit** is the strict metric: has this worker seen THIS exact token sequence before? Best for repeat-heavy workloads.
+- **Radix hit** is the generous metric: has this worker seen ANY sequence that starts with the same first token? Credits partial KV reuse the exact model misses.
+- **Miss: first-seen** counts prefixes the policy had never routed before. Unavoidable warm-up misses. Tied to the exact model.
+- **Miss: fallback** counts prefixes the policy had seen before but routed to a different worker this time. Policy churn: thrash that defeats prefix caching.
+- **Routing-decision latency** is wall-clock time inside the policy's `route()` call. CPU-only. End-to-end TTFT effect requires GPU workers behind the router and is deferred to Phase 2.
 
 ---
 

@@ -1,0 +1,103 @@
+{
+  "policies": [
+    {
+      "exact_hit_rate": 0.94705,
+      "exact_hits": 94705,
+      "exact_misses": 5295,
+      "miss_fallback": 3048,
+      "miss_first_seen": 2247,
+      "name": "round_robin",
+      "p50_us": 5.958,
+      "p95_us": 385.209,
+      "p99_us": 760.709,
+      "per_worker": {
+        "w0": 12500,
+        "w1": 12500,
+        "w2": 12500,
+        "w3": 12500,
+        "w4": 12500,
+        "w5": 12500,
+        "w6": 12500,
+        "w7": 12500
+      },
+      "radix_hit_rate": 0.94713,
+      "radix_hits": 94713,
+      "radix_misses": 5287
+    },
+    {
+      "exact_hit_rate": 0.94723,
+      "exact_hits": 94723,
+      "exact_misses": 5277,
+      "miss_fallback": 3030,
+      "miss_first_seen": 2247,
+      "name": "least_loaded",
+      "p50_us": 7.417,
+      "p95_us": 564.0,
+      "p99_us": 1075.167,
+      "per_worker": {
+        "w0": 12500,
+        "w1": 12500,
+        "w2": 12500,
+        "w3": 12500,
+        "w4": 12500,
+        "w5": 12500,
+        "w6": 12500,
+        "w7": 12500
+      },
+      "radix_hit_rate": 0.94731,
+      "radix_hits": 94731,
+      "radix_misses": 5269
+    },
+    {
+      "exact_hit_rate": 0.97753,
+      "exact_hits": 97753,
+      "exact_misses": 2247,
+      "miss_fallback": 0,
+      "miss_first_seen": 2247,
+      "name": "consistent_hash",
+      "p50_us": 6.459,
+      "p95_us": 510.291,
+      "p99_us": 999.458,
+      "per_worker": {
+        "w0": 9240,
+        "w1": 21369,
+        "w2": 3848,
+        "w3": 4890,
+        "w4": 3962,
+        "w5": 7438,
+        "w6": 4020,
+        "w7": 45233
+      },
+      "radix_hit_rate": 0.97761,
+      "radix_hits": 97761,
+      "radix_misses": 2239
+    },
+    {
+      "exact_hit_rate": 0.97753,
+      "exact_hits": 97753,
+      "exact_misses": 2247,
+      "miss_fallback": 0,
+      "miss_first_seen": 2247,
+      "name": "prefix_aware",
+      "p50_us": 6.917,
+      "p95_us": 448.459,
+      "p99_us": 894.584,
+      "per_worker": {
+        "w3": 100000
+      },
+      "radix_hit_rate": 0.97754,
+      "radix_hits": 97754,
+      "radix_misses": 2246
+    }
+  ],
+  "rss_mb": null,
+  "workload": {
+    "concurrency": 32,
+    "pool": 10000,
+    "prefix_len": 64,
+    "requests": 100000,
+    "seed": 42,
+    "skew": "chat",
+    "workers": 8
+  }
+}
