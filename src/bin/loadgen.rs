@@ -57,8 +57,10 @@ struct Args {
 
 #[derive(Debug, Default)]
 struct PolicyStats {
-    hits: u64,
-    misses: u64,
+    exact_hits: u64,
+    exact_misses: u64,
+    radix_hits: u64,
+    radix_misses: u64,
     miss_first_seen: u64,
     miss_fallback: u64,
     latencies_ns: Vec<u64>,
@@ -67,8 +69,10 @@ struct PolicyStats {
 
 impl PolicyStats {
     fn merge(&mut self, other: PolicyStats) {
-        self.hits += other.hits;
-        self.misses += other.misses;
+        self.exact_hits += other.exact_hits;
+        self.exact_misses += other.exact_misses;
+        self.radix_hits += other.radix_hits;
+        self.radix_misses += other.radix_misses;
         self.miss_first_seen += other.miss_first_seen;
         self.miss_fallback += other.miss_fallback;
         self.latencies_ns.extend(other.latencies_ns);
@@ -78,15 +82,24 @@ impl PolicyStats {
     }
 
     fn total(&self) -> u64 {
-        self.hits + self.misses
+        self.exact_hits + self.exact_misses
     }
 
-    fn hit_rate(&self) -> f64 {
+    fn exact_hit_rate(&self) -> f64 {
         let t = self.total();
         if t == 0 {
             0.0
         } else {
-            self.hits as f64 / t as f64
+            self.exact_hits as f64 / t as f64
+        }
+    }
+
+    fn radix_hit_rate(&self) -> f64 {
+        let t = self.radix_hits + self.radix_misses;
+        if t == 0 {
+            0.0
+        } else {
+            self.radix_hits as f64 / t as f64
         }
     }
 
@@ -138,17 +151,17 @@ fn run_policy(
                     let mut local = PolicyStats::default();
                     for req in chunk {
                         let start = Instant::now();
-                        let (worker, hit) = {
+                        let (worker, exact_hit, radix_hit) = {
                             let mut p = policy.lock().unwrap();
                             p.route(req)
                         };
                         let elapsed = start.elapsed().as_nanos() as u64;
                         local.latencies_ns.push(elapsed);
                         *local.per_worker.entry(worker.clone()).or_insert(0) += 1;
-                        if hit {
-                            local.hits += 1;
+                        if exact_hit {
+                            local.exact_hits += 1;
                         } else {
-                            local.misses += 1;
+                            local.exact_misses += 1;
                             let mut prev = prev_worker.lock().unwrap();
                             match prev.get(req) {
                                 None => local.miss_first_seen += 1,
@@ -156,6 +169,11 @@ fn run_policy(
                                 Some(_) => local.miss_fallback += 1,
                             }
                             prev.insert(req.clone(), worker);
+                        }
+                        if radix_hit {
+                            local.radix_hits += 1;
+                        } else {
+                            local.radix_misses += 1;
                         }
                     }
                     local
@@ -205,13 +223,14 @@ fn render_markdown(
         args.concurrency,
         args.seed,
     ));
-    s.push_str("| policy          | hit-rate | miss: first-seen | miss: fallback | P50 μs | P95 μs | P99 μs |\n");
-    s.push_str("|-----------------|----------|------------------|----------------|--------|--------|--------|\n");
+    s.push_str("| policy          | exact hit | radix hit | miss: first-seen | miss: fallback | P50 μs | P95 μs | P99 μs |\n");
+    s.push_str("|-----------------|-----------|-----------|------------------|----------------|--------|--------|--------|\n");
     for (name, stats) in results {
         s.push_str(&format!(
-            "| {:<15} | {:>7.2}% | {:>16} | {:>14} | {:>6.1} | {:>6.1} | {:>6.1} |\n",
+            "| {:<15} | {:>8.2}% | {:>8.2}% | {:>16} | {:>14} | {:>6.1} | {:>6.1} | {:>6.1} |\n",
             name,
-            stats.hit_rate() * 100.0,
+            stats.exact_hit_rate() * 100.0,
+            stats.radix_hit_rate() * 100.0,
             stats.miss_first_seen,
             stats.miss_fallback,
             stats.percentile(50.0),
@@ -247,11 +266,14 @@ fn render_json(
         .map(|(name, s)| {
             json!({
                 "name": name,
-                "hits": s.hits,
-                "misses": s.misses,
+                "exact_hits": s.exact_hits,
+                "exact_misses": s.exact_misses,
+                "radix_hits": s.radix_hits,
+                "radix_misses": s.radix_misses,
                 "miss_first_seen": s.miss_first_seen,
                 "miss_fallback": s.miss_fallback,
-                "hit_rate": s.hit_rate(),
+                "exact_hit_rate": s.exact_hit_rate(),
+                "radix_hit_rate": s.radix_hit_rate(),
                 "p50_us": s.percentile(50.0),
                 "p95_us": s.percentile(95.0),
                 "p99_us": s.percentile(99.0),
