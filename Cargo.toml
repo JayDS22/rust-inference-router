@@ -11,6 +11,10 @@ rust-version = "1.82"
 name = "rust-inference-router"
 path = "src/main.rs"
 
+[[bin]]
+name = "loadgen"
+path = "src/bin/loadgen.rs"
+
 [dependencies]
 tokio = { version = "1.40", features = ["full"] }
 tonic = "0.12"
@@ -25,6 +29,8 @@ clap = { version = "4.5", features = ["derive"] }
 futures = "0.3"
 async-trait = "0.1"
 parking_lot = "0.12"
+rand = "0.8"
+rand_distr = "0.4"
 
 [build-dependencies]
 tonic-build = "0.12"

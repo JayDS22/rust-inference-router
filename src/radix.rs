@@ -30,7 +30,12 @@ struct Node {
 
 impl Node {
     fn new(edge_tokens: Vec<u32>) -> Self {
-        Self { edge_tokens, children: HashMap::new(), worker: None, last_access: 0 }
+        Self {
+            edge_tokens,
+            children: HashMap::new(),
+            worker: None,
+            last_access: 0,
+        }
     }
 }
 
@@ -111,7 +116,9 @@ impl RadixTree {
 
                         inner.nodes[child as usize].edge_tokens = suffix_old.to_vec();
                         let child_new_first = suffix_old[0];
-                        inner.nodes[split_id as usize].children.insert(child_new_first, child);
+                        inner.nodes[split_id as usize]
+                            .children
+                            .insert(child_new_first, child);
 
                         inner.nodes[cur as usize].children.insert(first, split_id);
 
@@ -124,7 +131,9 @@ impl RadixTree {
                             leaf.worker = Some(worker);
                             leaf.last_access = t;
                             inner.nodes.push(leaf);
-                            inner.nodes[split_id as usize].children.insert(remaining[0], leaf_id);
+                            inner.nodes[split_id as usize]
+                                .children
+                                .insert(remaining[0], leaf_id);
                         }
                         return;
                     }

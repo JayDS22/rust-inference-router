@@ -271,3 +271,91 @@ It doesn't. Dynamo is a much larger system and solves more problems. This projec
 
 **Where are the real numbers in the scorecard?**
 Filled on the v0.1 tag after the week-3 benchmark run. The scorecard structure is published now so the methodology is reviewable before the numbers land.
+
+---
+
+## Measured results (Phase 1)
+
+Phase 1 ships a measured benchmark harness: a `loadgen` binary that runs identical request streams through four routing policies on independent state and reports cache-hit rate, miss decomposition, routing-decision latency (P50/P95/P99), and per-worker distribution.
+
+**Hardware disclosure:** Apple M4, 10 cores, 16 GB RAM, macOS 26.5.1, rustc 1.99.1, release build, LTO thin, codegen-units=1. Concurrency 32 oversubscribes the 10-core machine; tail latencies reflect mutex + context-switch overhead and would compress on a bigger host.
+
+**Reproduction:**
+
+```bash
+make bench-quick    # 10K requests, zipf:1.1, writes results/ artifact
+make bench-full     # 100K x 3 workloads x 32 concurrency
+```
+
+Raw markdown and JSON outputs land in `results/` with a Unix-timestamp suffix.
+
+**zipf:1.1 (100K requests, 10K pool, 8 workers, concurrency 32):**
+
+| policy          | hit-rate | miss: first-seen | miss: fallback | P50 μs | P95 μs | P99 μs |
+|-----------------|----------|------------------|----------------|--------|--------|--------|
+| round_robin     |   80.05% |             7391 |          12562 |    3.0 |  233.1 |  523.8 |
+| least_loaded    |   80.02% |             7391 |          12588 |    5.9 |  350.3 |  719.3 |
+| consistent_hash |   92.61% |             7391 |              0 |    4.0 |  302.8 |  694.6 |
+| prefix_aware    |   92.61% |             7391 |              0 |    4.7 |  308.2 |  652.9 |
+
+Prefix-aware beats round-robin by 12.6 percentage points on a representative Zipf-skewed workload. The fallback-miss column is where the policies really separate: round-robin and least-loaded routinely re-route a known prefix to a different worker (12.5K fallback misses), discarding reusable KV state. Consistent-hash and prefix-aware produce zero fallback misses because the chosen worker is stable for a given prefix.
+
+**chat (100K requests, 32-token shared system prompt, 10K tail pool, 8 workers):**
+
+| policy          | hit-rate | miss: first-seen | miss: fallback | P50 μs | P95 μs | P99 μs |
+|-----------------|----------|------------------|----------------|--------|--------|--------|
+| round_robin     |   94.71% |             2247 |           3045 |    2.2 |  188.4 |  590.3 |
+| least_loaded    |   94.70% |             2247 |           3050 |    5.2 |  328.6 |  794.6 |
+| consistent_hash |   97.75% |             2247 |              0 |    4.6 |  286.1 |  679.3 |
+| prefix_aware    |   97.75% |             2247 |              0 |    3.5 |  278.2 |  824.4 |
+
+With a shared system prompt, prefix-aware collapses all 100K requests onto one worker (w3 in this run), which is the correct behavior: that worker keeps the shared prefix hot in KV cache. Baseline policies scatter the shared prefix across the fleet.
+
+**rag (100K requests, 10-chunk pool, 3 chunks per request + unique query):**
+
+| policy          | hit-rate | miss: first-seen | miss: fallback | P50 μs | P95 μs | P99 μs |
+|-----------------|----------|------------------|----------------|--------|--------|--------|
+| round_robin     |    0.00% |           100000 |              0 |   10.5 |  456.8 |  798.5 |
+| least_loaded    |    0.00% |           100000 |              0 |   10.0 |  425.1 |  735.5 |
+| consistent_hash |    0.00% |           100000 |              0 |    8.0 |  534.7 | 1274.3 |
+| prefix_aware    |    0.00% |           100000 |              0 |   10.4 |  510.1 | 1204.8 |
+
+RAG reports zero hits under this harness by construction: each request appends a unique query token, so the harness's exact-full-sequence hit model never fires. The real cache-reuse story for RAG lives at the chunk-prefix level inside the radix tree; the current harness does not credit it. Capturing that properly means adding a radix-prefix-match hit model in Phase 2.
+
+**What these numbers mean:**
+- **Hit rate** is the fraction of requests whose chosen worker had already seen the exact prompt prefix. Higher is better; it is the proxy for KV cache reuse on the inference worker.
+- **Miss: first-seen** counts prefixes the policy had never routed before. These are unavoidable warm-up misses.
+- **Miss: fallback** counts prefixes the policy had seen before but routed to a different worker this time. These are policy churn: thrash that defeats prefix caching.
+- **Routing-decision latency** is wall-clock time inside the policy's `route()` call. It is CPU-only. End-to-end TTFT effect requires GPU workers behind the router and is deferred to Phase 2.
+
+---
+
+## Why not SGLang RadixAttention alone?
+
+SGLang's RadixAttention is single-process: it indexes KV blocks inside one inference worker and reuses them for subsequent requests served by that worker. Great, orthogonal win.
+
+This router operates one layer above: it decides which worker in a fleet of vLLM, TGI, SGLang, or llama.cpp servers a new request should go to. Without cross-worker routing, a system-prompt-sharing fleet still scatters identical prefixes across workers and loses most of the single-worker prefix caching benefit.
+
+RadixAttention and this router are complementary, not substitutes. The first is in-worker reuse; the second is fleet-level locality.
+
+---
+
+## Scope and limits of this port
+
+**In this port (v0.1):**
+- Prefix routing via radix tree over token sequences.
+- Consistent-hash ring fallback for cold prefixes (64 vnodes per worker).
+- Least-pending-load tiebreaker.
+- Health tracking with a 3-strike threshold.
+- gRPC `Route`, `RegisterWorker`, `MarkHealth` surface.
+- Measured four-policy benchmark harness (this phase).
+
+**Deferred to Phase 2 and beyond:**
+- Per-worker KV block tracking (not just prefix presence).
+- Disaggregated prefill / decode orchestration.
+- NIXL transfer of KV blocks across workers.
+- SLA planner and autoscaling.
+- End-to-end TTFT measurement against real vLLM workers (routing-decision latency is reported today; downstream prefill delta requires GPU hardware and vLLM wiring).
+- Prometheus `/metrics` endpoint.
+
+v0.1 benchmarks are routing-decision metrics only: CPU-side cost of picking a worker. They are honest about that and intentionally do not claim prefill speedups the hardware is not present to measure.
