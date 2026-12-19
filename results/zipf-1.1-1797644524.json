@@ -1,0 +1,98 @@
+{
+  "policies": [
+    {
+      "hit_rate": 0.80047,
+      "hits": 80047,
+      "miss_fallback": 12562,
+      "miss_first_seen": 7391,
+      "misses": 19953,
+      "name": "round_robin",
+      "p50_us": 3.041,
+      "p95_us": 233.084,
+      "p99_us": 523.833,
+      "per_worker": {
+        "w0": 12500,
+        "w1": 12500,
+        "w2": 12500,
+        "w3": 12500,
+        "w4": 12500,
+        "w5": 12500,
+        "w6": 12500,
+        "w7": 12500
+      }
+    },
+    {
+      "hit_rate": 0.80021,
+      "hits": 80021,
+      "miss_fallback": 12588,
+      "miss_first_seen": 7391,
+      "misses": 19979,
+      "name": "least_loaded",
+      "p50_us": 5.875,
+      "p95_us": 350.333,
+      "p99_us": 719.333,
+      "per_worker": {
+        "w0": 12500,
+        "w1": 12500,
+        "w2": 12500,
+        "w3": 12500,
+        "w4": 12500,
+        "w5": 12500,
+        "w6": 12500,
+        "w7": 12500
+      }
+    },
+    {
+      "hit_rate": 0.92609,
+      "hits": 92609,
+      "miss_fallback": 0,
+      "miss_first_seen": 7391,
+      "misses": 7391,
+      "name": "consistent_hash",
+      "p50_us": 4.0,
+      "p95_us": 302.833,
+      "p99_us": 694.625,
+      "per_worker": {
+        "w0": 7533,
+        "w1": 10515,
+        "w2": 6763,
+        "w3": 16555,
+        "w4": 24399,
+        "w5": 8493,
+        "w6": 10151,
+        "w7": 15591
+      }
+    },
+    {
+      "hit_rate": 0.92609,
+      "hits": 92609,
+      "miss_fallback": 0,
+      "miss_first_seen": 7391,
+      "misses": 7391,
+      "name": "prefix_aware",
+      "p50_us": 4.709,
+      "p95_us": 308.25,
+      "p99_us": 652.875,
+      "per_worker": {
+        "w0": 7533,
+        "w1": 10515,
+        "w2": 6763,
+        "w3": 16555,
+        "w4": 24399,
+        "w5": 8493,
+        "w6": 10151,
+        "w7": 15591
+      }
+    }
+  ],
+  "rss_mb": null,
+  "workload": {
+    "concurrency": 32,
+    "pool": 10000,
+    "prefix_len": 64,
+    "requests": 100000,
+    "seed": 42,
+    "skew": "zipf:1.1",
+    "workers": 8
+  }
+}
