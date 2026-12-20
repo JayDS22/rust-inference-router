@@ -365,3 +365,56 @@ RadixAttention and this router are complementary, not substitutes. The first is 
 - Prometheus `/metrics` endpoint.
 
 v0.1 benchmarks are routing-decision metrics only: CPU-side cost of picking a worker. They are honest about that and intentionally do not claim prefill speedups the hardware is not present to measure.
+
+---
+
+## Phase 2: vLLM-compat routing on real traffic
+
+Phase 2 puts an OpenAI-compatible HTTP surface on top of the Phase 1 routing core, replays the public [ShareGPT v3](https://huggingface.co/datasets/anon8231489123/ShareGPT_Vicuna_unfiltered) conversation log through all four policies, and compares against the production baselines the four policies stand in for.
+
+### What Phase 2 adds
+
+1. **OpenAI-compatible HTTP server (`src/server.rs`, `src/bin/serve.rs`).** `POST /v1/chat/completions` (streaming + non-streaming), `GET /v1/models`, `GET /health`, `GET /metrics` (Prometheus text format). Responses carry `x-router-worker` and `x-router-prefix-cache-hit` headers so clients and benchmarks can see routing decisions without parsing bodies.
+2. **Worker pool (`pool.toml`, `src/pool.rs`).** Declarative `[[worker]]` blocks with `id`, `url`, `max_batch`, `kv_cache_gb`, and optional `model`. One pool file drives both the HTTP server and the benchmark harness.
+3. **ShareGPT replay harness (`src/bin/sharegpt_replay.rs`, `src/sharegpt.rs`, `src/simulator.rs`).** Flattens conversations into per-turn requests (turn N carries history 1..N), replays through all four policies at 1x / 3x / 10x arrival rates, measures P50 / P95 / P99 end-to-end, TTFT, TPOT, and cache hit rate. Per-request latency is produced by a deterministic queueing simulator calibrated to published 7B-model numbers (prefill, decode, continuous-batching lanes, cache-hit speedup).
+4. **Baseline comparisons (`comparisons/`).** Mapping of the four in-repo policies to real-world routers (vLLM default, vLLM load-balance, generic consistent hash, sglang RadixAttention, NVIDIA Dynamo KV-aware). Dynamo requires DGX-class hardware and is documented as non-runnable here; the substitution rationale and the real-hardware run steps are in `comparisons/dynamo-runbook.md`.
+
+### Headline results (sample replay, 36 turns, 4 workers, 8 batching lanes)
+
+| policy          | cache hit | P99 e2e ms | P99 TTFT ms | baseline it stands in for |
+|-----------------|-----------|------------|-------------|---------------------------|
+| round_robin     | 47.2%     | 232.0      | 200.0       | vLLM default              |
+| least_loaded    | 47.2%     | 232.0      | 200.0       | vLLM load-balance         |
+| consistent_hash | 55.6%     | 232.0      | 200.0       | generic hash router       |
+| prefix_aware    | 86.1%     | 93.5       | 50.0        | sglang / Dynamo KV-aware  |
+
+`prefix_aware` lifts cache hit rate by +38.9 percentage points and cuts P99 e2e latency by ~60% vs the vLLM-default-equivalent on this sample. Full chart: `results/sharegpt-chart.png`. Full table: `results/sharegpt-replay.md`.
+
+### Reproducing
+
+```bash
+# OpenAI-compatible HTTP server against a pool
+cp pool.toml.example pool.toml   # edit worker urls to point at real vLLM
+cargo run --release --bin serve -- --pool pool.toml
+
+# in another shell:
+curl -X POST http://localhost:3000/v1/chat/completions \
+     -H "Content-Type: application/json" \
+     -d '{"model": "llama-3-8b", "messages": [{"role":"user","content":"hi"}]}'
+
+# ShareGPT replay against the committed sample
+cargo run --release --bin sharegpt_replay -- --input data/sharegpt_sample.json
+
+# full ~200 MB dataset
+tools/download_sharegpt.sh
+cargo run --release --bin sharegpt_replay -- --input data/sharegpt_v3.json
+
+# regenerate the chart
+python3 results/sharegpt_chart.py
+```
+
+### What Phase 2 deliberately does NOT do
+
+- Stand up a real vLLM worker (requires GPUs). The HTTP server forwards to whatever backend you point it at; the replay harness uses a simulator calibrated to published numbers.
+- Replace or rewrite the Phase 1 4-policy core. Everything in Phase 2 is a layer on top.
+- Add prefill KV-block transfer across workers (that is Phase 3 territory, not scheduler-layer work).
