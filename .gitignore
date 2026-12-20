@@ -1,0 +1,7 @@
+/target
+*.pkl
+*.parquet
+*.ipynb_checkpoints
+.DS_Store
+.env
+.env.local

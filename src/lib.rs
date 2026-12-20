@@ -1,6 +1,9 @@
 pub mod health;
+pub mod metrics;
 pub mod policies;
+pub mod pool;
 pub mod radix;
 pub mod router;
 pub mod rpc;
+pub mod server;
 pub mod workload;
