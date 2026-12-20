@@ -23,6 +23,10 @@ path = "src/bin/serve.rs"
 name = "sharegpt_replay"
 path = "src/bin/sharegpt_replay.rs"
 
+[[bin]]
+name = "replay_live"
+path = "src/bin/replay_live.rs"
+
 [dependencies]
 tokio = { version = "1.40", features = ["full"] }
 tonic = "0.12"

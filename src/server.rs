@@ -31,7 +31,7 @@ use tracing::{debug, error, warn};
 
 use crate::metrics::Metrics;
 use crate::pool::Pool;
-use crate::router::Router;
+use crate::router::{Router, Strategy};
 
 pub const ROUTE_HEADER: &str = "x-router-worker";
 pub const CACHE_HIT_HEADER: &str = "x-router-prefix-cache-hit";
@@ -42,10 +42,19 @@ pub struct AppState {
     pub pool: Arc<Pool>,
     pub metrics: Arc<Metrics>,
     pub client: reqwest::Client,
+    pub strategy: Strategy,
 }
 
 impl AppState {
     pub fn new(router: Arc<Router>, pool: Arc<Pool>) -> anyhow::Result<Self> {
+        Self::with_strategy(router, pool, Strategy::PrefixAware)
+    }
+
+    pub fn with_strategy(
+        router: Arc<Router>,
+        pool: Arc<Pool>,
+        strategy: Strategy,
+    ) -> anyhow::Result<Self> {
         let client = reqwest::Client::builder()
             .pool_idle_timeout(Duration::from_secs(90))
             .connect_timeout(Duration::from_secs(5))
@@ -56,6 +65,7 @@ impl AppState {
             pool,
             metrics: Arc::new(Metrics::new()),
             client,
+            strategy,
         })
     }
 }
@@ -107,6 +117,7 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
         "status": if healthy > 0 { "ok" } else { "degraded" },
         "workers_total": total,
         "workers_healthy": healthy,
+        "policy": state.strategy.as_str(),
     });
     (StatusCode::OK, Json(body))
 }
@@ -176,7 +187,7 @@ async fn chat_completions(
         );
     }
 
-    let decision = match state.router.route(&tokens) {
+    let decision = match state.router.pick(state.strategy, &tokens) {
         Ok(d) => d,
         Err(e) => {
             state.metrics.record_routing_error();

@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
@@ -48,6 +49,38 @@ pub struct RouteDecision {
     pub prefix_cache_hit: bool,
 }
 
+/// Routing strategies the HTTP server can be configured with at startup.
+/// `PrefixAware` is the default and the only one that exercises the radix
+/// tree; the other three are for apples-to-apples baseline runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Strategy {
+    PrefixAware,
+    RoundRobin,
+    LeastLoaded,
+    ConsistentHash,
+}
+
+impl Strategy {
+    pub fn parse(s: &str) -> Result<Self> {
+        match s {
+            "prefix_aware" | "prefix-aware" => Ok(Self::PrefixAware),
+            "round_robin" | "round-robin" => Ok(Self::RoundRobin),
+            "least_loaded" | "least-loaded" => Ok(Self::LeastLoaded),
+            "consistent_hash" | "consistent-hash" => Ok(Self::ConsistentHash),
+            other => Err(anyhow!("unknown policy: {other}")),
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::PrefixAware => "prefix_aware",
+            Self::RoundRobin => "round_robin",
+            Self::LeastLoaded => "least_loaded",
+            Self::ConsistentHash => "consistent_hash",
+        }
+    }
+}
+
 const VNODES_PER_WORKER: usize = 64;
 const FAILURE_THRESHOLD: u32 = 3;
 
@@ -57,6 +90,7 @@ pub struct Router {
     /// Consistent-hash ring: hash -> worker_id. BTreeMap for cheap successor lookup.
     /// ponytail: single RwLock, acceptable for < 10k workers. Shard if that changes.
     ring: RwLock<BTreeMap<u64, WorkerId>>,
+    rr_cursor: AtomicUsize,
 }
 
 impl Router {
@@ -65,6 +99,7 @@ impl Router {
             workers: DashMap::new(),
             radix: Arc::new(RadixTree::new(100_000)),
             ring: RwLock::new(BTreeMap::new()),
+            rr_cursor: AtomicUsize::new(0),
         }
     }
 
@@ -182,6 +217,71 @@ impl Router {
         }
 
         Err(anyhow!("no healthy workers available"))
+    }
+
+    /// Pick a worker under the given strategy. `PrefixAware` reuses the
+    /// three-stage waterfall in `route()`; the other three are the apples
+    /// to apples baselines the ShareGPT replay compares against.
+    pub fn pick(&self, strategy: Strategy, tokens: &[u32]) -> Result<RouteDecision> {
+        match strategy {
+            Strategy::PrefixAware => self.route(tokens),
+            Strategy::RoundRobin => self.pick_round_robin(),
+            Strategy::LeastLoaded => self.pick_least_loaded(),
+            Strategy::ConsistentHash => self.pick_consistent_hash(tokens),
+        }
+    }
+
+    fn pick_round_robin(&self) -> Result<RouteDecision> {
+        let healthy = self.sorted_healthy_workers();
+        if healthy.is_empty() {
+            return Err(anyhow!("no healthy workers available"));
+        }
+        let idx = self.rr_cursor.fetch_add(1, Ordering::Relaxed) % healthy.len();
+        let wid = healthy[idx].clone();
+        self.bump_pending(&wid);
+        let addr = self.addr_of(&wid).unwrap_or_default();
+        Ok(RouteDecision {
+            worker_id: wid,
+            worker_addr: addr,
+            prefix_cache_hit: false,
+        })
+    }
+
+    fn pick_least_loaded(&self) -> Result<RouteDecision> {
+        let wid = self
+            .least_loaded()
+            .ok_or_else(|| anyhow!("no healthy workers available"))?;
+        self.bump_pending(&wid);
+        let addr = self.addr_of(&wid).unwrap_or_default();
+        Ok(RouteDecision {
+            worker_id: wid,
+            worker_addr: addr,
+            prefix_cache_hit: false,
+        })
+    }
+
+    fn pick_consistent_hash(&self, tokens: &[u32]) -> Result<RouteDecision> {
+        let wid = self
+            .ring_pick(tokens)
+            .ok_or_else(|| anyhow!("no healthy workers available"))?;
+        self.bump_pending(&wid);
+        let addr = self.addr_of(&wid).unwrap_or_default();
+        Ok(RouteDecision {
+            worker_id: wid,
+            worker_addr: addr,
+            prefix_cache_hit: false,
+        })
+    }
+
+    fn sorted_healthy_workers(&self) -> Vec<WorkerId> {
+        let mut xs: Vec<WorkerId> = self
+            .workers
+            .iter()
+            .filter(|e| e.value().health == WorkerHealth::Healthy)
+            .map(|e| e.key().clone())
+            .collect();
+        xs.sort();
+        xs
     }
 
     pub fn complete(&self, worker_id: &str) {

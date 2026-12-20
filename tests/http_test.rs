@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
 use rust_inference_router::pool::{Pool, WorkerSpec};
-use rust_inference_router::router::Router;
+use rust_inference_router::router::{Router, Strategy};
 use rust_inference_router::server::{build_app, AppState, CACHE_HIT_HEADER, ROUTE_HEADER};
 
 #[derive(Clone)]
@@ -104,6 +104,10 @@ struct Harness {
 }
 
 async fn harness() -> Harness {
+    harness_with(Strategy::PrefixAware).await
+}
+
+async fn harness_with(strategy: Strategy) -> Harness {
     let (w0_addr, w0_count) = spawn_mock_worker("w0").await;
     let (w1_addr, w1_count) = spawn_mock_worker("w1").await;
 
@@ -128,7 +132,7 @@ async fn harness() -> Harness {
     );
     let router = Arc::new(Router::new());
     pool.apply_to_router(&router).unwrap();
-    let state = AppState::new(router, pool).unwrap();
+    let state = AppState::with_strategy(router, pool, strategy).unwrap();
     let app = build_app(state);
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -309,4 +313,55 @@ async fn empty_messages_returns_400() {
     let body = json!({"messages": []});
     let resp = client().post(&url).json(&body).send().await.unwrap();
     assert_eq!(resp.status(), 400);
+}
+
+#[tokio::test]
+async fn health_reports_active_policy() {
+    let h = harness_with(Strategy::RoundRobin).await;
+    let url = format!("http://{}/health", h.router_addr);
+    let body: Value = client().get(&url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(body["policy"], "round_robin");
+}
+
+#[tokio::test]
+async fn round_robin_alternates_across_workers() {
+    let h = harness_with(Strategy::RoundRobin).await;
+    let url = format!("http://{}/v1/chat/completions", h.router_addr);
+    let shared = "shared system prompt that would otherwise concentrate";
+    for i in 0..10 {
+        let body = json!({
+            "messages": [{"role": "user", "content": format!("{shared} q{i}")}],
+        });
+        client().post(&url).json(&body).send().await.unwrap();
+    }
+    let w0 = h.w0_count.load(Ordering::Relaxed);
+    let w1 = h.w1_count.load(Ordering::Relaxed);
+    assert_eq!(w0 + w1, 10);
+    assert!(
+        w0 > 0 && w1 > 0,
+        "round-robin should hit both workers, got w0={w0} w1={w1}"
+    );
+}
+
+#[tokio::test]
+async fn least_loaded_splits_load_under_concurrency() {
+    let h = harness_with(Strategy::LeastLoaded).await;
+    let url = format!("http://{}/v1/chat/completions", h.router_addr);
+    let mut handles = Vec::new();
+    for i in 0..20 {
+        let url = url.clone();
+        handles.push(tokio::spawn(async move {
+            let body = json!({
+                "messages": [{"role": "user", "content": format!("query {i}")}],
+            });
+            client().post(&url).json(&body).send().await.unwrap();
+        }));
+    }
+    for h in handles {
+        h.await.unwrap();
+    }
+    let w0 = h.w0_count.load(Ordering::Relaxed);
+    let w1 = h.w1_count.load(Ordering::Relaxed);
+    assert_eq!(w0 + w1, 20);
+    assert!(w0 > 0 && w1 > 0, "least-loaded should spread, got w0={w0} w1={w1}");
 }

@@ -415,6 +415,25 @@ python3 results/sharegpt_chart.py
 
 ### What Phase 2 deliberately does NOT do
 
-- Stand up a real vLLM worker (requires GPUs). The HTTP server forwards to whatever backend you point it at; the replay harness uses a simulator calibrated to published numbers.
+- Stand up a real vLLM worker from the laptop-only CI path. The HTTP server forwards to whatever backend you point it at; the simulator in `src/bin/sharegpt_replay.rs` is the laptop path. The real-GPU path lives under `comparisons/zaratan/` and is described below.
 - Replace or rewrite the Phase 1 4-policy core. Everything in Phase 2 is a layer on top.
 - Add prefill KV-block transfer across workers (that is Phase 3 territory, not scheduler-layer work).
+
+### Real-GPU path (Zaratan)
+
+For wall-clock numbers against real vLLM workers, the repo ships:
+
+- `comparisons/zaratan/launch-vllm-pool.sbatch`: Slurm job that stands up N vLLM OpenAI servers (one per GPU node), writes `pool.toml` with the resolved compute-node hostnames, and stays alive for the wall-time window. Defaults: 4 nodes x 1 GPU, 4 hours, `meta-llama/Llama-3.1-8B-Instruct`, account `i-infra-rl` (switch to `web-infra-rl` with `sbatch -A web-infra-rl ...`).
+- `src/bin/replay_live.rs`: ShareGPT replay against a running router. Opens streaming OpenAI chat completions, parses the SSE byte stream to measure true wall-clock TTFT (first content delta), TPOT (steady-state decode), and end-to-end. Emits `results/sharegpt-replay-live-<policy>.md` and `.json`.
+- `--policy` on `serve`: switches the router between `prefix_aware` (default), `round_robin`, `least_loaded`, `consistent_hash` without rebuilding. Policy is reflected in `GET /health` so the live harness tags its output correctly.
+
+Full runbook: `comparisons/zaratan/README.md`.
+
+```bash
+# on Zaratan, after one-time venv + cargo build
+sbatch comparisons/zaratan/launch-vllm-pool.sbatch
+# wait for workers; sbatch writes pool.toml
+./target/release/serve --pool pool.toml --policy prefix_aware &
+./target/release/replay_live --input data/sharegpt_sample.json --url http://localhost:3000 --tag prefix_aware
+# then repeat the serve/replay pair with --policy round_robin, least_loaded, consistent_hash
+```
