@@ -6,4 +6,6 @@ pub mod radix;
 pub mod router;
 pub mod rpc;
 pub mod server;
+pub mod sharegpt;
+pub mod simulator;
 pub mod workload;

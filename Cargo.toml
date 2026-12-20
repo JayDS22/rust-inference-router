@@ -19,6 +19,10 @@ path = "src/bin/loadgen.rs"
 name = "serve"
 path = "src/bin/serve.rs"
 
+[[bin]]
+name = "sharegpt_replay"
+path = "src/bin/sharegpt_replay.rs"
+
 [dependencies]
 tokio = { version = "1.40", features = ["full"] }
 tonic = "0.12"
