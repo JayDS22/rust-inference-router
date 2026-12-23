@@ -53,34 +53,23 @@ This project is the cross-worker scheduling piece, written in Rust, scoped small
 
 ## Architecture
 
-```
-                     +---------------------------+
-   client gRPC --->  |   rust-inference-router   |
-                     |                           |
-                     |  +---------------------+  |
-                     |  | tonic gRPC server   |  |
-                     |  +----------+----------+  |
-                     |             |             |
-                     |  +----------v----------+  |
-                     |  | Router core:        |  |
-                     |  |  1. Radix lookup    |  |
-                     |  |  2. Consistent-hash |  |
-                     |  |     ring fallback   |  |
-                     |  |  3. Least-loaded    |  |
-                     |  +----------+----------+  |
-                     |             |             |
-                     |  +----------v----------+  |
-                     |  | Worker pool (tonic  |  |
-                     |  | clients, health)    |  |
-                     |  +----------+----------+  |
-                     +-------------|-------------+
-                                   |
-                 +-----------------+-----------------+
-                 |                 |                 |
-          +------v------+   +------v------+   +------v------+
-          |  worker-0   |   |  worker-1   |   |  worker-2   |
-          | (vLLM/mock) |   | (vLLM/mock) |   | (vLLM/mock) |
-          +-------------+   +-------------+   +-------------+
+```mermaid
+flowchart TD
+    client[client gRPC]
+
+    subgraph router ["rust-inference-router"]
+        direction TB
+        grpc["tonic gRPC server"]
+        core["Router core<br/>1. Radix lookup<br/>2. Consistent-hash ring fallback<br/>3. Least-loaded"]
+        pool["Worker pool<br/>(tonic clients + health)"]
+        grpc --> core --> pool
+    end
+
+    client --> router
+
+    router --> w0["worker-0<br/>(vLLM / mock)"]
+    router --> w1["worker-1<br/>(vLLM / mock)"]
+    router --> w2["worker-2<br/>(vLLM / mock)"]
 ```
 
 **Stack:** `tokio` 1.x, `tonic` + `prost` for gRPC, `dashmap` for concurrent registry, `parking_lot::RwLock` for the radix root + consistent-hash ring, `tracing` for structured logs, `anyhow` for errors. ~1200 lines of Rust excluding generated protobuf and tests.
