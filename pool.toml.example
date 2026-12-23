@@ -1,0 +1,26 @@
+# Worker pool declared in TOML. `serve --pool pool.toml` reads this file at
+# startup. Each [[worker]] block becomes one registered backend. The router
+# picks among workers using the same four policies the loadgen harness
+# benchmarks: round-robin, least-loaded, consistent-hash, prefix-aware (the
+# default, longest-prefix match on prompt tokens).
+
+[[worker]]
+id = "vllm-0"
+url = "http://localhost:8000"
+max_batch = 32
+kv_cache_gb = 40
+model = "meta-llama/Llama-3-8B-Instruct"
+
+[[worker]]
+id = "vllm-1"
+url = "http://localhost:8001"
+max_batch = 32
+kv_cache_gb = 40
+model = "meta-llama/Llama-3-8B-Instruct"
+
+[[worker]]
+id = "vllm-2"
+url = "http://localhost:8002"
+max_batch = 32
+kv_cache_gb = 40
+model = "meta-llama/Llama-3-8B-Instruct"
